@@ -26,6 +26,9 @@ dev = [
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+"ops_copilot.web" = ["static/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 

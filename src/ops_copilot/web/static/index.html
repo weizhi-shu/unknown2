@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Enterprise Ops Copilot</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%3E%3Crect%20width='24'%20height='24'%20rx='6'%20fill='%23152238'/%3E%3Cpath%20d='m6%208%204%204-4%204m7%200h5'%20fill='none'%20stroke='%2391D9FD'%20stroke-width='2'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="identity">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+            <rect x="2.5" y="4.5" width="19" height="15" rx="3" stroke="currentColor" stroke-width="1.4"/>
+            <path d="m7 9 3 3-3 3m6 0h4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <span class="brand-name">Enterprise Ops Copilot</span>
+        <span class="mode-pill" id="mode" aria-live="polite">连接中</span>
+      </div>
+      <nav class="tabs" role="tablist" aria-label="演示台导航">
+        <button id="tab-console" type="button" role="tab" aria-selected="true" aria-controls="console">值班问答台</button>
+        <button id="tab-evals" type="button" role="tab" aria-selected="false" aria-controls="evals" tabindex="-1">黄金评测</button>
+        <button id="tab-trace" type="button" role="tab" aria-selected="false" aria-controls="trace" tabindex="-1">Trace 运营大盘</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section id="console" role="tabpanel" aria-labelledby="tab-console">
+      <div class="page-heading">
+        <div>
+          <h1>值班问答台</h1>
+          <p>查询工单与运维手册，查看回答用到了哪些证据。</p>
+        </div>
+        <div id="index-status" class="index-status" aria-live="polite"></div>
+      </div>
+      <div class="console-grid">
+        <section class="panel conversation" aria-label="运维会话">
+          <div class="scenario-tray">
+            <span class="scenario-label">快速演示</span>
+            <div class="scenarios">
+              <button type="button" class="scenario hybrid_mcp_rag" data-query="checkout-api 最近为什么报警？按手册该怎么排查？">复合排错</button>
+              <button type="button" class="scenario rag_only" data-query="Pod 出现 OOMKilled 退出码 137 怎么排查？">手册检索</button>
+              <button type="button" class="scenario mcp_only" data-query="checkout-api 的负责人是谁？">工单台账</button>
+              <button type="button" class="scenario refused" data-query="明天上海天气怎么样？">拒答护栏</button>
+            </div>
+          </div>
+          <div id="conversation-scroll" class="conversation-scroll">
+            <div id="welcome" class="welcome">
+              <div class="welcome-mark" aria-hidden="true">
+                <span></span><span></span><span></span>
+              </div>
+              <h2>从一个告警开始</h2>
+              <p>选择上方的演示场景，或输入服务名、工单号和故障信号。</p>
+            </div>
+            <div id="messages" class="messages" role="log" aria-label="会话记录"></div>
+          </div>
+          <form id="ask-form" class="composer">
+            <div class="input-frame">
+              <textarea id="query" rows="2" aria-label="运维问题" placeholder="例如：checkout-api 最近为什么报警？" required></textarea>
+              <button id="send" type="submit" class="primary-button send">
+                <span class="button-label">发送</span>
+                <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <path d="M4 10h11m-4-4 4 4-4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </button>
+            </div>
+            <div class="composer-meta">
+              <span><kbd>Enter</kbd> 发送 <span class="key-gap"><kbd>Shift + Enter</kbd> 换行</span></span>
+              <span id="ask-status" role="status"></span>
+            </div>
+          </form>
+        </section>
+
+        <aside class="panel inspector" aria-labelledby="inspector-title">
+          <div class="inspector-header">
+            <div>
+              <h2 id="inspector-title">FDE 黑盒透视</h2>
+              <p>点击任意历史回复，查看该次执行证据。</p>
+            </div>
+            <span id="inspector-route"></span>
+          </div>
+          <div class="inspector-scroll">
+            <section class="evidence-section" aria-labelledby="pipeline-title">
+              <div class="section-title">
+                <h3 id="pipeline-title">执行链路</h3><span class="section-kind">PIPELINE</span>
+              </div>
+              <div id="pipeline" class="evidence-content"><p class="empty-note">提交问题后显示执行步骤。</p></div>
+            </section>
+            <section class="evidence-section" aria-labelledby="tools-title">
+              <div class="section-title">
+                <h3 id="tools-title">MCP 工具审计</h3><span id="tool-count" class="section-count"></span>
+              </div>
+              <div id="tools" class="evidence-content"><p class="empty-note">工具参数与命中记录将在此显示。</p></div>
+            </section>
+            <section class="evidence-section" aria-labelledby="citations-title">
+              <div class="section-title">
+                <h3 id="citations-title">手册引用溯源</h3><span id="citation-count" class="section-count"></span>
+              </div>
+              <div id="citations" class="evidence-content"><p class="empty-note">文档片段与 RRF 排名将在此显示。</p></div>
+            </section>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="evals" role="tabpanel" aria-labelledby="tab-evals" hidden>
+      <div class="page-heading">
+        <div>
+          <h1>黄金评测</h1>
+          <p>验证路由、引用召回与安全护栏。</p>
+        </div>
+        <button id="run-eval" class="primary-button" type="button"><span class="button-label">运行 24 条黄金评测</span></button>
+      </div>
+      <div id="eval-status" class="page-status" role="status">就绪</div>
+      <div id="eval-kpis" class="kpi-grid" aria-label="评测指标"></div>
+      <section class="panel table-panel" aria-labelledby="case-title">
+        <div class="table-toolbar">
+          <h2 id="case-title">用例结果</h2>
+          <label class="filter-label">类别
+            <select id="case-filter" aria-label="筛选评测类别">
+              <option value="">全部</option>
+              <option value="rag_only">手册检索</option>
+              <option value="mcp_only">工单台账</option>
+              <option value="hybrid_mcp_rag">复合排错</option>
+              <option value="refused">拒答护栏</option>
+              <option value="security">安全</option>
+            </select>
+          </label>
+        </div>
+        <div id="eval-distribution" class="distribution" aria-label="分类评测结果"></div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead><tr>
+              <th scope="col">用例</th><th scope="col">结果</th><th scope="col">期望 / 实际路由</th>
+              <th scope="col">命中证据</th><th scope="col">耗时</th><th scope="col">Trace</th>
+            </tr></thead>
+            <tbody id="case-rows"><tr><td colspan="6" class="empty-cell">运行评测后查看用例详情。</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+
+    <section id="trace" role="tabpanel" aria-labelledby="tab-trace" hidden>
+      <div class="page-heading">
+        <div>
+          <h1>Trace 运营大盘</h1>
+          <p>查看当前日志的调用分布、延迟和用量。</p>
+        </div>
+        <button id="refresh-trace" class="secondary-button" type="button"><span class="button-label">刷新报表</span></button>
+      </div>
+      <div id="trace-status" class="page-status" role="status"></div>
+      <div id="trace-kpis" class="kpi-grid trace-grid" aria-label="Trace 运营指标"></div>
+      <div class="charts-grid">
+        <section class="panel chart-panel" aria-labelledby="role-title">
+          <h2 id="role-title">按 Provider Role 分布</h2>
+          <div id="role-chart" class="chart"></div>
+        </section>
+        <section class="panel chart-panel" aria-labelledby="tool-title">
+          <h2 id="tool-title">MCP 工具调用热度</h2>
+          <div id="tool-chart" class="chart"></div>
+        </section>
+      </div>
+    </section>
+    <div id="toast" class="toast" role="status" hidden></div>
+  </main>
+</body>
+</html>

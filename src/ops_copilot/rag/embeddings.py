@@ -7,6 +7,8 @@ from typing import Protocol
 
 from openai import OpenAI
 
+from ops_copilot.config import Settings
+
 _MIXED_WORDS = re.compile(
     r"(?P<han>[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U000323af]+)"
     r"|(?P<identifier>[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*)"
@@ -83,3 +85,13 @@ class OpenAIEmbeddingProvider:
                 raise ValueError("Embedding 端点返回的向量编号与输入不一致")
             vectors.extend(item.embedding for item in data)
         return vectors
+
+
+def create_embedding_provider(settings: Settings) -> EmbeddingProvider:
+    if settings.embedding_mode == "openai":
+        return OpenAIEmbeddingProvider(
+            model=settings.embedding_model,
+            base_url=settings.embedding_base_url,
+            api_key=settings.embedding_api_key.get_secret_value(),
+        )
+    return LocalHashEmbeddingProvider()

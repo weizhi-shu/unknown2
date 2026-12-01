@@ -14,14 +14,11 @@ from ops_copilot.llm.client import LLMCallError, UnifiedLLMClient
 from ops_copilot.mcp.server import OpsMCPServer
 from ops_copilot.mcp.ticket_store import ReadOnlyTicketStore, init_sample_db
 from ops_copilot.rag.chunker import load_and_chunk_dir
-from ops_copilot.rag.embeddings import (
-    EmbeddingProvider,
-    LocalHashEmbeddingProvider,
-    OpenAIEmbeddingProvider,
-)
+from ops_copilot.rag.embeddings import create_embedding_provider
 from ops_copilot.rag.models import Citation
 from ops_copilot.rag.pipeline import RAGPipeline
 from ops_copilot.rag.retriever import HybridRetriever
+from ops_copilot.web.server import create_web_server
 
 
 def _print_citations(citations: list[Citation]) -> None:
@@ -46,7 +43,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     mcp_serve = commands.add_parser("mcp-serve", help="启动 stdio MCP Server")
     evaluate = commands.add_parser("eval", help="运行黄金用例评测")
     report = commands.add_parser("report", help="汇总 JSONL Trace 运营指标")
-    for command in (index, ask, copilot, evaluate):
+    serve = commands.add_parser("serve", help="启动 Enterprise Ops Copilot 本地演示台")
+    for command in (index, ask, copilot, evaluate, serve):
         command.add_argument("--docs-dir", type=Path, help="Markdown 文档所在目录")
         command.add_argument("--index-path", type=Path, help="索引 JSON 路径")
     for command in (ask, copilot):
@@ -55,7 +53,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         command.add_argument(
             "--stream", action="store_true", help="以流式模式读取并聚合模型文本"
         )
-    for command in (init_db, copilot, mcp_serve, evaluate):
+    for command in (init_db, copilot, mcp_serve, evaluate, serve):
         command.add_argument("--db-path", type=Path, help="SQLite 工单库路径")
     init_db.add_argument("--overwrite", action="store_true", help="重建两张样例工单表")
     evaluate.add_argument(
@@ -70,6 +68,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--stream", action="store_true", help="启用流式模型调用并采集 TTFT"
     )
     report.add_argument("--trace-path", type=Path, help="默认为 TRACE_LOG_PATH")
+    serve.add_argument("--host", default="127.0.0.1", help="监听地址")
+    serve.add_argument("--port", type=int, default=8000, help="监听端口")
+    serve.add_argument(
+        "--cases",
+        type=Path,
+        default=Path("evals/golden_cases.json"),
+        help="黄金用例 JSON",
+    )
     args = parser.parse_args(argv)
     if (
         args.command in ("ask", "copilot")
@@ -77,6 +83,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         and args.top_k <= 0
     ):
         parser.error("--top-k 必须大于 0")
+    if args.command == "serve" and not 0 <= args.port <= 65535:
+        parser.error("--port 必须在 0 到 65535 之间")
 
     try:
         settings = get_settings()
@@ -94,18 +102,28 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "mcp-serve":
             OpsMCPServer(ReadOnlyTicketStore(db_path)).serve_stdio()
             return 0
+        if args.command == "serve":
+            with create_web_server(
+                args.host,
+                args.port,
+                settings=settings,
+                docs_dir=args.docs_dir,
+                index_path=args.index_path,
+                db_path=db_path,
+                cases_path=args.cases,
+            ) as server:
+                mode = "OFFLINE MOCK" if settings.llm_mock_mode else "LIVE LLM"
+                print(f"Enterprise Ops Copilot · {mode}", flush=True)
+                print(f"访问地址 http://{args.host}:{server.server_port}", flush=True)
+                try:
+                    server.serve_forever()
+                except KeyboardInterrupt:
+                    print("\nWeb UI 已停止。")
+            return 0
 
         docs_dir = args.docs_dir or settings.rag_docs_dir
         index_path = args.index_path or settings.rag_index_path
-        provider: EmbeddingProvider
-        if settings.embedding_mode == "openai":
-            provider = OpenAIEmbeddingProvider(
-                model=settings.embedding_model,
-                base_url=settings.embedding_base_url,
-                api_key=settings.embedding_api_key.get_secret_value(),
-            )
-        else:
-            provider = LocalHashEmbeddingProvider()
+        provider = create_embedding_provider(settings)
 
         if args.command == "index" or not index_path.exists():
             chunks = load_and_chunk_dir(docs_dir)

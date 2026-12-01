@@ -44,6 +44,10 @@ class HybridRetriever:
         )
         self._set_index(index, embedding_provider)
 
+    @property
+    def chunk_count(self) -> int:
+        return len(self._index.chunks)
+
     def _set_index(
         self, index: _StoredIndex, embedding_provider: EmbeddingProvider
     ) -> None:

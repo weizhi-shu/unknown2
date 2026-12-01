@@ -58,9 +58,12 @@ python -m ops_copilot.cli copilot "checkout-api 最近为什么报警？按手�
 python -m ops_copilot.cli copilot "checkout-api 的负责人是谁？"
 python -m ops_copilot.cli eval --strict --output-md logs/golden-report.md
 python -m ops_copilot.cli report
+python -m ops_copilot.cli serve --port 8000
 ```
 
 在 macOS 或 Linux 上，用 `cp .env.example .env` 复制模板。聊天示例输出回复和模型指标。RAG 命令输出回答或拒答状态、引用与请求 ID，可在 `logs/traces.jsonl` 中按 ID 查看记录。
+
+启动 `serve` 后打开 [本地演示台](http://127.0.0.1:8000)，可一键体验四种问答路由、回看历史回复的执行证据、运行黄金评测和查看 Trace 运营报表。演示台默认监听本机回环地址并自动初始化缺失的索引和工单库。按 `Ctrl+C` 退出。
 
 `index` 默认读取 `data/sample_docs/` 并保存索引到 `logs/rag_index.json`。`ask` 读取该索引，缺失时自动构建。两个子命令都支持 `--docs-dir` 和 `--index-path`，问答还支持 `--top-k` 与 `--stream`。修改文档或切换 Embedding 配置后，重新运行 `index`。
 
@@ -100,6 +103,7 @@ npx promptfoo eval -c evals/promptfooconfig.yaml
 | M2 运维文档 RAG | 结构化切分、BM25 与向量混合检索、引用及低相关度拒答 | 已完成 |
 | M3 工单 MCP 集成 | SQLite 只读工具、stdio MCP 服务、工单与手册联合问答 | 已完成 |
 | M4 推理迁移与评测 | 黄金集回归、Promptfoo、Trace 运营报表、LiteLLM 模板和交付报告 | 已完成 |
+| M5 本地 Web 演示台 | 值班问答、执行证据透视、黄金评测与 Trace 大盘 | 已完成 |
 
 ## 许可证
 
