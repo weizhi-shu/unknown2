@@ -1,0 +1,28 @@
+# 示例部署在独立的 LiteLLM 环境。以下密钥由运行环境注入。
+model_list:
+  - model_name: ops-chat
+    litellm_params:
+      # vLLM 启动时使用 --served-model-name ops-vllm。
+      model: openai/ops-vllm
+      api_base: http://vllm-server:8000/v1
+      api_key: os.environ/VLLM_API_KEY
+      timeout: 20
+      stream_timeout: 20
+  - model_name: ops-cloud
+    litellm_params:
+      # CLOUD_MODEL 的值采用 openai/<云端模型 ID> 格式。
+      model: os.environ/CLOUD_MODEL
+      api_base: os.environ/CLOUD_API_BASE
+      api_key: os.environ/CLOUD_API_KEY
+      timeout: 25
+      stream_timeout: 25
+
+router_settings:
+  # 每条路由最多尝试一次，主路由故障时允许一次切换。
+  num_retries: 0
+  max_fallbacks: 1
+  fallbacks:
+    - ops-chat: [ops-cloud]
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY

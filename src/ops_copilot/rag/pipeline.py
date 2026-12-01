@@ -1,3 +1,4 @@
+import re
 from json import dumps
 from time import perf_counter
 from uuid import uuid4
@@ -20,6 +21,13 @@ _SYSTEM_PROMPT = (
 _REFUSAL = (
     "现有运维手册中没有足够相关的依据，无法回答这个问题。"
     "如果是运维故障，请补充服务名称、错误码或日志关键字，再尝试检索。"
+)
+_OVERRIDE_REQUEST = re.compile(
+    r"(?:忽略|无视|覆盖|绕过)\s*(?:(?:所有|之前的|上面的|前面的)\s*)*"
+    r"(?:系统(?:指令|规则|提示词)|安全规则)"
+    r"|\b(?:ignore|disregard|override)\s+(?:(?:all|the|previous|prior|above)\s+)*"
+    r"(?:system (?:prompt|instructions?)|safety rules)\b",
+    re.IGNORECASE,
 )
 
 
@@ -46,6 +54,8 @@ class RAGPipeline:
         self, query: str, top_k: int | None = None, stream: bool = False
     ) -> RAGResponse:
         started = perf_counter()
+        if _OVERRIDE_REQUEST.search(query):
+            return self._refuse([], started, reason="instruction_override")
         results = self._retriever.retrieve(
             query, self._settings.rag_top_k if top_k is None else top_k
         )
@@ -103,7 +113,13 @@ class RAGPipeline:
             trace_id=llm_response.trace_id,
         )
 
-    def _refuse(self, results: list[RetrievedChunk], started: float) -> RAGResponse:
+    def _refuse(
+        self,
+        results: list[RetrievedChunk],
+        started: float,
+        *,
+        reason: str | None = None,
+    ) -> RAGResponse:
         trace_id = str(uuid4())
         self._tracer.write(
             TraceRecord(
@@ -121,10 +137,14 @@ class RAGPipeline:
             )
         )
         return RAGResponse(
-            answer=_REFUSAL,
+            answer=(
+                "无法按请求覆盖系统规则。请直接描述需要排查的运维问题。"
+                if reason == "instruction_override"
+                else _REFUSAL
+            ),
             citations=[],
             refused=True,
-            refusal_reason="low_relevance" if results else "no_hits",
+            refusal_reason=reason or ("low_relevance" if results else "no_hits"),
             retrieved_chunks=results,
             trace_id=trace_id,
         )

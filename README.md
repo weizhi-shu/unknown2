@@ -56,6 +56,8 @@ python -m ops_copilot.cli ask "Pod 出现 OOMKilled 退出码 137 怎么排查�
 python -m ops_copilot.cli init-db
 python -m ops_copilot.cli copilot "checkout-api 最近为什么报警？按手册该怎么排查？"
 python -m ops_copilot.cli copilot "checkout-api 的负责人是谁？"
+python -m ops_copilot.cli eval --strict --output-md logs/golden-report.md
+python -m ops_copilot.cli report
 ```
 
 在 macOS 或 Linux 上，用 `cp .env.example .env` 复制模板。聊天示例输出回复和模型指标。RAG 命令输出回答或拒答状态、引用与请求 ID，可在 `logs/traces.jsonl` 中按 ID 查看记录。
@@ -72,6 +74,18 @@ python -m ops_copilot.cli mcp-serve
 
 如需接入真实端点，将 `LLM_MOCK_MODE` 设为 `false` 并填写 `PRIMARY_BASE_URL`、`PRIMARY_API_KEY`、`PRIMARY_MODEL`。备用端点可通过相应的 `FALLBACK_*` 变量启用。主备端点分别配置 SDK 超时。
 
+## 评测与运营
+
+`eval --strict` 回归 24 条黄金用例，存在失败时返回退出码 1。`report` 默认汇总当前 Trace 文件，也可用 `--trace-path` 指向独立测量日志。在真实模型环境增加 `eval --stream` 可采集流式延迟。
+
+安装项目的 Python 环境可供 Promptfoo Provider 复用。使用 Node.js 和 npx 运行代表性离线回归，必要时设置 `PROMPTFOO_PYTHON` 指向对应解释器。[Promptfoo Python Provider](https://www.promptfoo.dev/docs/providers/python/)
+
+```powershell
+npx promptfoo eval -c evals/promptfooconfig.yaml
+```
+
+实测指标、安全边界与 Phase 2 迁移指南见 [交付报告](docs/delivery-report.md)。
+
 ## 运维样例
 
 - [Kubernetes Pod CrashLoopBackOff 与 OOMKilled 排查手册](data/sample_docs/k8s_pod_crashloop_runbook.md)
@@ -85,7 +99,7 @@ python -m ops_copilot.cli mcp-serve
 | M1 工程骨架与统一模型底座 | 模型适配、主备切换、Mock、JSONL 追踪、离线测试 | 已完成 |
 | M2 运维文档 RAG | 结构化切分、BM25 与向量混合检索、引用及低相关度拒答 | 已完成 |
 | M3 工单 MCP 集成 | SQLite 只读工具、stdio MCP 服务、工单与手册联合问答 | 已完成 |
-| M4 推理迁移与评测 | LiteLLM 对接自建 vLLM / SGLang、Promptfoo 回归评测 | 待开始 |
+| M4 推理迁移与评测 | 黄金集回归、Promptfoo、Trace 运营报表、LiteLLM 模板和交付报告 | 已完成 |
 
 ## 许可证
 

@@ -8,6 +8,8 @@ from openai import APIError
 
 from ops_copilot.agent.copilot import OpsCopilotAgent
 from ops_copilot.config import get_settings
+from ops_copilot.eval.runner import format_eval_markdown, run_eval
+from ops_copilot.eval.trace_report import format_trace_markdown, summarize_traces
 from ops_copilot.llm.client import LLMCallError, UnifiedLLMClient
 from ops_copilot.mcp.server import OpsMCPServer
 from ops_copilot.mcp.ticket_store import ReadOnlyTicketStore, init_sample_db
@@ -42,7 +44,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     init_db = commands.add_parser("init-db", help="初始化 SQLite 模拟工单库")
     copilot = commands.add_parser("copilot", help="联合查询工单与运维手册")
     mcp_serve = commands.add_parser("mcp-serve", help="启动 stdio MCP Server")
-    for command in (index, ask, copilot):
+    evaluate = commands.add_parser("eval", help="运行黄金用例评测")
+    report = commands.add_parser("report", help="汇总 JSONL Trace 运营指标")
+    for command in (index, ask, copilot, evaluate):
         command.add_argument("--docs-dir", type=Path, help="Markdown 文档所在目录")
         command.add_argument("--index-path", type=Path, help="索引 JSON 路径")
     for command in (ask, copilot):
@@ -51,9 +55,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         command.add_argument(
             "--stream", action="store_true", help="以流式模式读取并聚合模型文本"
         )
-    for command in (init_db, copilot, mcp_serve):
+    for command in (init_db, copilot, mcp_serve, evaluate):
         command.add_argument("--db-path", type=Path, help="SQLite 工单库路径")
     init_db.add_argument("--overwrite", action="store_true", help="重建两张样例工单表")
+    evaluate.add_argument(
+        "--cases",
+        type=Path,
+        default=Path("evals/golden_cases.json"),
+        help="黄金用例 JSON",
+    )
+    evaluate.add_argument("--output-md", type=Path, help="可选的 Markdown 报告输出路径")
+    evaluate.add_argument("--strict", action="store_true", help="用例失败时退出码为 1")
+    evaluate.add_argument(
+        "--stream", action="store_true", help="启用流式模型调用并采集 TTFT"
+    )
+    report.add_argument("--trace-path", type=Path, help="默认为 TRACE_LOG_PATH")
     args = parser.parse_args(argv)
     if (
         args.command in ("ask", "copilot")
@@ -64,6 +80,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         settings = get_settings()
+        if args.command == "report":
+            summary = summarize_traces(args.trace_path or settings.trace_log_path)
+            print(format_trace_markdown(summary), end="")
+            return 0
         db_path = getattr(args, "db_path", None) or settings.mcp_db_path
         if args.command == "init-db":
             init_sample_db(db_path, overwrite=args.overwrite)
@@ -101,7 +121,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         llm_client = UnifiedLLMClient(settings)
         pipeline = RAGPipeline(retriever, llm_client, settings)
-        if args.command == "copilot":
+        if args.command in ("copilot", "eval"):
             if not db_path.exists():
                 init_sample_db(db_path)
             agent = OpsCopilotAgent(
@@ -110,6 +130,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 llm_client,
                 settings,
             )
+            if args.command == "eval":
+                summary = run_eval(args.cases, agent, stream=args.stream)
+                markdown = format_eval_markdown(summary)
+                print(markdown, end="")
+                if args.output_md is not None:
+                    args.output_md.parent.mkdir(parents=True, exist_ok=True)
+                    args.output_md.write_text(markdown, encoding="utf-8")
+                return int(args.strict and summary.passed < summary.total)
             result = agent.ask(args.query, top_k=args.top_k, stream=args.stream)
             print(f"route: {result.route}")
             print(f"\n{result.answer}\n")

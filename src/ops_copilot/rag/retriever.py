@@ -14,6 +14,8 @@ from ops_copilot.rag.models import DocumentChunk, RetrievedChunk
 _BM25_K1 = 1.5
 _BM25_B = 0.75
 _RRF_K = 60
+# Generic request wording is weak evidence even when it is rare in the corpus.
+_QUERY_STOPWORDS = frozenset({"需要", "多少", "哪些", "什么", "是否", "可以", "能否"})
 
 
 class _StoredIndex(BaseModel):
@@ -64,7 +66,7 @@ class HybridRetriever:
         }
 
     def _bm25_scores(self, query: str) -> list[float]:
-        tokens = set(tokenize_mixed(query))
+        tokens = set(tokenize_mixed(query)) - _QUERY_STOPWORDS
         # For multi-character queries, Han bigrams avoid matches on isolated common characters.
         terms = sorted(
             {term for term in tokens if term.isascii() or len(term) > 1} or tokens
