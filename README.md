@@ -2,7 +2,7 @@
 
 Enterprise Ops Copilot 是一个面向企业内部技术文档与运维工单的 AI 助手项目。从 FDE（Forward Deployed Engineer）的交付视角出发，项目先建立统一的模型访问、故障切换和请求追踪，再接入知识库与工单系统，最后验证自建推理环境的迁移路径。
 
-M1 提供统一模型客户端和请求级 JSONL 日志。M2 支持检索三份中文运维手册，回答附带来源和行号，证据不足时直接拒答。默认使用 Mock 和本地向量，安装依赖后即可离线运行。
+项目提供统一模型客户端、带行号引用的运维手册问答，以及可独立接入的只读工单 MCP Server。Copilot 根据问题选择查工单、查手册或串联两者。默认使用 Mock 和本地向量，安装依赖后即可离线运行。
 
 ## 架构
 
@@ -33,7 +33,9 @@ flowchart LR
     GATEWAY -.-> LITELLM
     AGENT --> RAG
     RAG --> GATEWAY
-    AGENT -.-> MCP
+    AGENT --> MCP
+    MCP -->|工单故障信号| RAG
+    MCP --> TRACE
     GATEWAY --> TRACE
     EVAL -.-> AGENT
 ```
@@ -51,11 +53,22 @@ python -m pytest -v
 python examples/chat_demo.py
 python -m ops_copilot.cli index
 python -m ops_copilot.cli ask "Pod 出现 OOMKilled 退出码 137 怎么排查？"
+python -m ops_copilot.cli init-db
+python -m ops_copilot.cli copilot "checkout-api 最近为什么报警？按手册该怎么排查？"
+python -m ops_copilot.cli copilot "checkout-api 的负责人是谁？"
 ```
 
 在 macOS 或 Linux 上，用 `cp .env.example .env` 复制模板。聊天示例输出回复和模型指标。RAG 命令输出回答或拒答状态、引用与请求 ID，可在 `logs/traces.jsonl` 中按 ID 查看记录。
 
 `index` 默认读取 `data/sample_docs/` 并保存索引到 `logs/rag_index.json`。`ask` 读取该索引，缺失时自动构建。两个子命令都支持 `--docs-dir` 和 `--index-path`，问答还支持 `--top-k` 与 `--stream`。修改文档或切换 Embedding 配置后，重新运行 `index`。
+
+`init-db` 将样例服务和工单写入 `logs/ops_tickets.db`。重复运行保留已存在的记录，`--overwrite` 重建两张样例表。工单库或索引缺失时，`copilot` 会自动创建，并在回答中展示路由、工具审计、关联工单和手册引用。
+
+外部 MCP 客户端可将下面的命令作为 stdio 子进程启动，工作目录设为项目根目录。使用其他数据库文件时可传入 `--db-path`。
+
+```powershell
+python -m ops_copilot.cli mcp-serve
+```
 
 如需接入真实端点，将 `LLM_MOCK_MODE` 设为 `false` 并填写 `PRIMARY_BASE_URL`、`PRIMARY_API_KEY`、`PRIMARY_MODEL`。备用端点可通过相应的 `FALLBACK_*` 变量启用。主备端点分别配置 SDK 超时。
 
@@ -71,7 +84,7 @@ python -m ops_copilot.cli ask "Pod 出现 OOMKilled 退出码 137 怎么排查�
 | --- | --- | --- |
 | M1 工程骨架与统一模型底座 | 模型适配、主备切换、Mock、JSONL 追踪、离线测试 | 已完成 |
 | M2 运维文档 RAG | 结构化切分、BM25 与向量混合检索、引用及低相关度拒答 | 已完成 |
-| M3 工单 MCP 集成 | 运维工单工具、调用权限及审计 | 待开始 |
+| M3 工单 MCP 集成 | SQLite 只读工具、stdio MCP 服务、工单与手册联合问答 | 已完成 |
 | M4 推理迁移与评测 | LiteLLM 对接自建 vLLM / SGLang、Promptfoo 回归评测 | 待开始 |
 
 ## 许可证

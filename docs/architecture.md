@@ -2,7 +2,7 @@
 
 ## FDE 交付边界
 
-客户端通过 `UnifiedLLMClient.chat()` 提交 OpenAI Chat Completions 格式的消息，获得包含回复文本、最终模型、端点角色、耗时、Token 用量和请求 ID 的 `LLMResponse`。M1 涵盖模型请求、故障切换和 JSONL 追踪。M2 在同一模型接口上增加运维文档索引和带引用的问答，M3 再接入工单工具。
+客户端通过 `UnifiedLLMClient.chat()` 提交 OpenAI Chat Completions 格式的消息，获得包含回复文本、最终模型、端点角色、耗时、Token 用量和请求 ID 的 `LLMResponse`。M1 涵盖模型请求、故障切换和 JSONL 追踪，M2 增加运维手册索引与引用，M3 把服务目录和工单事实接入问答。
 
 ## 主备 Failover
 
@@ -46,6 +46,27 @@ BM25 识别完整的英文与数字标识符。多字符查询的中文部分优
 ### 引用与拒答
 
 检索为空，或排名第一的片段同时低于 BM25 与余弦阈值时，问答层直接拒答并写入 `rag_refusal` trace，模型用量为零。有依据时将片段正文与来源一起交给 M1 模型客户端，要求每个关键结论附上提供的来源标记。响应同时返回检索层生成的引用列表。离线 Mock 展示命中片段中的原文摘录。
+
+## M3 工单 MCP Server 与联合问答
+
+### SQLite 只读边界
+
+`init-db` 负责在独立写入事务中创建两张样例表并填充数据。运行中的 MCP 工具只通过 `mode=ro` URI 打开数据库，每次连接同时启用 `PRAGMA query_only=ON`。三个工具仅调用固定的参数化 SELECT。服务名、工单号、工单状态和查询条数通过严格的 Pydantic Schema 校验，未知参数会被拒绝。[SQLite URI 模式](https://sqlite.org/uri.html) · [SQLite query_only](https://sqlite.org/pragma.html#pragma_query_only)
+
+### MCP stdio 与审计
+
+`mcp-serve` 按行收发 UTF-8 JSON-RPC 2.0 消息。客户端通过 `initialize` 协商版本，通过 `tools/list` 发现三个工具，通过 `tools/call` 获取查询结果。工具参数违反 Schema 时返回带 `isError` 的工具结果，请求结构错误和未知工具使用 JSON-RPC 错误响应。审计写入 JSONL，记录工具名、状态、命中行数和耗时。stdout 仅承载协议消息。[MCP stdio 传输](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#stdio) · [MCP 工具协议](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)
+
+### Agent 路由
+
+| 路由 | 请求与数据路径 |
+| --- | --- |
+| `mcp_only` | 负责人、工单详情或历史查询直接用工单工具生成回答。 |
+| `hybrid_mcp_rag` | 先读取工单及负责人，再用故障信号和已记录的处置增强手册检索，输出工单号和手册引用。 |
+| `rag_only` | 纯手册问题交给 M2，返回文档引用。 |
+| `refused` | 无足够路由与文档证据的问题沿用 M2 的低相关度拒答。 |
+
+在复合路由中，离线 Mock 组合工单事实和手册原文摘录。真实模式由统一模型客户端综合工单、负责人和召回片段。手册检索拒答时，仍展示已查到的工单事实和证据不足说明。每次 MCP 调用有独立的审计 trace。回复的 trace ID 对应最终工具调用、手册问答或模型综合步骤。
 
 ## Phase 2 迁移到 vLLM 与 LiteLLM
 

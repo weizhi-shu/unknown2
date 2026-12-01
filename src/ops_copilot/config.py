@@ -38,6 +38,8 @@ class Settings(BaseSettings):
     embedding_api_key: SecretStr = SecretStr("")
     embedding_model: str = ""
 
+    mcp_db_path: Path = Path("logs/ops_tickets.db")
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:

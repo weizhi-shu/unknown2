@@ -12,7 +12,7 @@ from pydantic import (
     model_serializer,
 )
 
-ProviderRole = Literal["primary", "fallback", "mock", "rag_refusal"]
+ProviderRole = Literal["primary", "fallback", "mock", "rag_refusal", "mcp_tool"]
 
 
 class TraceRecord(BaseModel):
@@ -30,11 +30,19 @@ class TraceRecord(BaseModel):
     retrieved_count: int | None = None
     top_score: float | None = None
     refused: bool | None = None
+    tool_name: str | None = None
+    row_count: int | None = None
 
     @model_serializer(mode="wrap")
-    def preserve_m1_fields(self, serialize: SerializerFunctionWrapHandler):
+    def serialize_record(self, serialize: SerializerFunctionWrapHandler):
         data = serialize(self)
-        for field in ("retrieved_count", "top_score", "refused"):
+        for field in (
+            "retrieved_count",
+            "top_score",
+            "refused",
+            "tool_name",
+            "row_count",
+        ):
             if getattr(self, field) is None:
                 data.pop(field, None)
         return data
