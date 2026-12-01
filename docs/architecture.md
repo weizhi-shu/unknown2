@@ -1,0 +1,46 @@
+# M1 架构说明
+
+## FDE 交付边界
+
+客户端通过 `UnifiedLLMClient.chat()` 提交 OpenAI Chat Completions 格式的消息，获得包含回复文本、最终模型、端点角色、耗时、Token 用量和请求 ID 的 `LLMResponse`。M1 的可运行链路涵盖模型请求、故障切换和 JSONL 追踪。三份模拟运维文档为 M2 检索提供样例，M3 再接入工单工具。
+
+## 主备 Failover
+
+企业运维请求常集中在故障窗口，模型限流、网络故障和端点超时会直接影响值班响应。将主备切换收敛到模型客户端，应用可通过固定的接口提交请求，并从响应判断是否已经降级。备用端点宜选择独立故障域，且须满足与主端点相同的数据处理要求。
+
+真实调用优先访问主端点。请求发起或读取响应失败后，客户端在备用端点配置完整时重新发送同一组消息和生成参数。客户端创建的 SDK 实例关闭自动重试，每个端点最多尝试一次。主备超时分别由 SDK 执行，整个请求的耗时会累积两次尝试以及流式读取时间。
+
+流式模式在客户端内部读取 SSE 并聚合文本，调用方收到完整结果。若主端点中途断流，客户端关闭该流，并由备用端点重新生成完整响应。请求最终失败时，错误包含 trace ID、尝试过的端点角色和经过筛选的错误类别，便于通过日志定位。
+
+## M1 观测口径
+
+从 M1 开始记录响应指标，可以用同一接口对比云端与自建推理的表现，并在接入 RAG 后判断上下文增长对延迟和 Token 用量的影响。
+
+| 字段 | 采集方式 | 交付用途 |
+| --- | --- | --- |
+| `latency_ms` | 用单调时钟测量整次模型调用，包括主备尝试和流式聚合，计时在写日志前结束 | 统计端到端延迟和切换开销 |
+| `ttft_ms` | 从调用开始计到最终成功流的首个非空文本块。非流式、没有文本的流和失败调用写入 `null` | 对比流式首块响应速度 |
+| `prompt_tokens` / `completion_tokens` | 采用最终端点返回的 usage。流式请求显式请求 usage，可能从独立的尾块读取。未收到 usage 时写入 `0` | 评估上下文开销和输出规模 |
+| `status` / `provider_role` / `fallback_used` | 每次调用记一条最终结果。最终失败时记录最后尝试的端点 | 统计错误率和切换率 |
+
+Mock 使用固定回复、模拟耗时和估算 Token，可单独按 `provider_role=mock` 查看。trace ID 采用 UUID，时间戳采用 UTC。JSONL 支持同一进程内多线程追加。[OpenAI Chat Completions 流式接口](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)
+
+## 安全与配置隔离
+
+- 默认启动离线 Mock。真实主备端点各自拥有根地址、密钥、模型和超时配置。进程环境变量优先于项目根目录的 `.env`，部署时通过环境变量注入密钥。
+- JSONL 记录模型和运行指标。错误字段仅保留端点角色、错误类型和可用的 HTTP 状态码。访问日志应沿用部署环境的权限、保留期和轮转策略。
+- 主备配置决定消息可发往的端点，生产部署应依据数据分级审核这两条路由。上线后续文档检索和工单集成时，文档访问权限随检索传递，工具调用权限由业务系统执行。
+
+## Phase 2 迁移到 vLLM 与 LiteLLM
+
+在 LiteLLM 上配置对外模型别名和鉴权，后端使用 vLLM 的 OpenAI 兼容服务，也可评估 SGLang 作为推理后端。客户端保留 Chat Completions 请求契约，在部署环境替换 `PRIMARY_BASE_URL`、`PRIMARY_MODEL` 和 `PRIMARY_API_KEY` 即可切换路由。示例配置如下。[vLLM OpenAI 兼容服务](https://docs.vllm.ai/en/latest/serving/online_serving/openai_compatible_server/) · [LiteLLM 网关](https://docs.litellm.ai/docs/simple_proxy)
+
+```dotenv
+LLM_MOCK_MODE=false
+PRIMARY_BASE_URL=https://llm-gateway.example.internal/v1
+PRIMARY_API_KEY=<由部署环境注入>
+PRIMARY_MODEL=ops-chat
+PRIMARY_TIMEOUT_S=30
+```
+
+迁移时先用相同消息验证普通响应、SSE 文本尾块和流式 usage，再对比时延、Token 用量与错误率。确认数据可外发时可将原端点配置为独立备用。若 LiteLLM 也启用重试或故障切换，需将它计入应用请求预算，避免多个层级的重试放大延迟。M4 计划用 Promptfoo 对代表性问题运行回归评测。
