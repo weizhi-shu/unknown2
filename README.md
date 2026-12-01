@@ -2,7 +2,7 @@
 
 Enterprise Ops Copilot 是一个面向企业内部技术文档与运维工单的 AI 助手项目。从 FDE（Forward Deployed Engineer）的交付视角出发，项目先建立统一的模型访问、故障切换和请求追踪，再接入知识库与工单系统，最后验证自建推理环境的迁移路径。
 
-M1 提供可离线运行的模型客户端、请求级 JSONL 日志和三份中文运维样例。默认使用 Mock，安装依赖后即可本地运行。
+M1 提供统一模型客户端和请求级 JSONL 日志。M2 支持检索三份中文运维手册，回答附带来源和行号，证据不足时直接拒答。默认使用 Mock 和本地向量，安装依赖后即可离线运行。
 
 ## 架构
 
@@ -31,7 +31,8 @@ flowchart LR
     AGENT --> GATEWAY
     GATEWAY --> PHASE1
     GATEWAY -.-> LITELLM
-    AGENT -.-> RAG
+    AGENT --> RAG
+    RAG --> GATEWAY
     AGENT -.-> MCP
     GATEWAY --> TRACE
     EVAL -.-> AGENT
@@ -48,9 +49,13 @@ python -m pip install -e ".[dev]"
 Copy-Item .env.example .env
 python -m pytest -v
 python examples/chat_demo.py
+python -m ops_copilot.cli index
+python -m ops_copilot.cli ask "Pod 出现 OOMKilled 退出码 137 怎么排查？"
 ```
 
-在 macOS 或 Linux 上，用 `cp .env.example .env` 复制模板。示例输出包含模型回复、首块延迟、总耗时、Token 用量和请求 ID。同一请求的 JSONL 记录保存在 `logs/traces.jsonl`。
+在 macOS 或 Linux 上，用 `cp .env.example .env` 复制模板。聊天示例输出回复和模型指标。RAG 命令输出回答或拒答状态、引用与请求 ID，可在 `logs/traces.jsonl` 中按 ID 查看记录。
+
+`index` 默认读取 `data/sample_docs/` 并保存索引到 `logs/rag_index.json`。`ask` 读取该索引，缺失时自动构建。两个子命令都支持 `--docs-dir` 和 `--index-path`，问答还支持 `--top-k` 与 `--stream`。修改文档或切换 Embedding 配置后，重新运行 `index`。
 
 如需接入真实端点，将 `LLM_MOCK_MODE` 设为 `false` 并填写 `PRIMARY_BASE_URL`、`PRIMARY_API_KEY`、`PRIMARY_MODEL`。备用端点可通过相应的 `FALLBACK_*` 变量启用。主备端点分别配置 SDK 超时。
 
@@ -65,7 +70,7 @@ python examples/chat_demo.py
 | 里程碑 | 交付范围 | 状态 |
 | --- | --- | --- |
 | M1 工程骨架与统一模型底座 | 模型适配、主备切换、Mock、JSONL 追踪、离线测试 | 已完成 |
-| M2 运维文档 RAG | 文档接入、检索及带来源的回答 | 待开始 |
+| M2 运维文档 RAG | 结构化切分、BM25 与向量混合检索、引用及低相关度拒答 | 已完成 |
 | M3 工单 MCP 集成 | 运维工单工具、调用权限及审计 | 待开始 |
 | M4 推理迁移与评测 | LiteLLM 对接自建 vLLM / SGLang、Promptfoo 回归评测 | 待开始 |
 

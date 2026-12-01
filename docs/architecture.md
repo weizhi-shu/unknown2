@@ -1,8 +1,8 @@
-# M1 架构说明
+# 架构说明
 
 ## FDE 交付边界
 
-客户端通过 `UnifiedLLMClient.chat()` 提交 OpenAI Chat Completions 格式的消息，获得包含回复文本、最终模型、端点角色、耗时、Token 用量和请求 ID 的 `LLMResponse`。M1 的可运行链路涵盖模型请求、故障切换和 JSONL 追踪。三份模拟运维文档为 M2 检索提供样例，M3 再接入工单工具。
+客户端通过 `UnifiedLLMClient.chat()` 提交 OpenAI Chat Completions 格式的消息，获得包含回复文本、最终模型、端点角色、耗时、Token 用量和请求 ID 的 `LLMResponse`。M1 涵盖模型请求、故障切换和 JSONL 追踪。M2 在同一模型接口上增加运维文档索引和带引用的问答，M3 再接入工单工具。
 
 ## 主备 Failover
 
@@ -29,7 +29,23 @@ Mock 使用固定回复、模拟耗时和估算 Token，可单独按 `provider_r
 
 - 默认启动离线 Mock。真实主备端点各自拥有根地址、密钥、模型和超时配置。进程环境变量优先于项目根目录的 `.env`，部署时通过环境变量注入密钥。
 - JSONL 记录模型和运行指标。错误字段仅保留端点角色、错误类型和可用的 HTTP 状态码。访问日志应沿用部署环境的权限、保留期和轮转策略。
-- 主备配置决定消息可发往的端点，生产部署应依据数据分级审核这两条路由。上线后续文档检索和工单集成时，文档访问权限随检索传递，工具调用权限由业务系统执行。
+- 主备配置决定消息可发往的端点，生产部署应依据数据分级审核这两条路由。接入不同文档权限的用户时，应按权限提供检索范围。工单工具调用权限由业务系统执行。
+
+## M2 运维文档检索与问答
+
+### 结构化切分与定位
+
+索引按文件名顺序读取 Markdown，用一至四级标题建立章节路径。片段正文保留原始行；标题路径随片段存储并参与检索。默认每片段最多 800 字符，围栏代码块和连续表格作为整体保留，超长原子块或单行可超过限制。每条引用包含相对路径、标题路径与原始行号区间，可直接回到手册核对。[GitHub Flavored Markdown 规范](https://github.github.com/gfm/)
+
+### BM25、向量与 RRF
+
+BM25 识别完整的英文与数字标识符。多字符查询的中文部分优先用双字词元，减少常见单字造成的误召回。本地哈希向量同时使用中文单字和双字词元，支持离线计算余弦相似度。两个通道各自按正分结果排名，RRF 将同一切块在各通道的 `1 / (60 + rank)` 相加后取 Top-K。[RRF 原始论文](https://cormack.uwaterloo.ca/cormacksigir09-rrf.pdf)
+
+索引以 UTF-8 JSON 保存切块、向量和词频统计。纯 Python 实现适用于本地样例和小规模文档集，可在 Windows 上构建与回放。相似度计算目前需要遍历索引。语料扩大后可在检索层接入 ChromaDB 或外部向量索引，由 `retrieve(query, top_k)` 继续返回 `RetrievedChunk`。Embedding 层可通过 `EmbeddingProvider` 切换到 OpenAI 兼容端点。该模式会把片段和查询发送至配置的端点，切换模型、端点或语料后应重建索引。[OpenAI Embeddings API](https://developers.openai.com/api/reference/resources/embeddings/methods/create)
+
+### 引用与拒答
+
+检索为空，或排名第一的片段同时低于 BM25 与余弦阈值时，问答层直接拒答并写入 `rag_refusal` trace，模型用量为零。有依据时将片段正文与来源一起交给 M1 模型客户端，要求每个关键结论附上提供的来源标记。响应同时返回检索层生成的引用列表。离线 Mock 展示命中片段中的原文摘录。
 
 ## Phase 2 迁移到 vLLM 与 LiteLLM
 

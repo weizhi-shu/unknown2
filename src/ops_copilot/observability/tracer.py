@@ -3,9 +3,16 @@ from pathlib import Path
 from threading import Lock
 from typing import Literal
 
-from pydantic import AwareDatetime, BaseModel, Field, field_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+)
 
-ProviderRole = Literal["primary", "fallback", "mock"]
+ProviderRole = Literal["primary", "fallback", "mock", "rag_refusal"]
 
 
 class TraceRecord(BaseModel):
@@ -20,6 +27,17 @@ class TraceRecord(BaseModel):
     prompt_tokens: int
     completion_tokens: int
     error_message: str | None = None
+    retrieved_count: int | None = None
+    top_score: float | None = None
+    refused: bool | None = None
+
+    @model_serializer(mode="wrap")
+    def preserve_m1_fields(self, serialize: SerializerFunctionWrapHandler):
+        data = serialize(self)
+        for field in ("retrieved_count", "top_score", "refused"):
+            if getattr(self, field) is None:
+                data.pop(field, None)
+        return data
 
     @field_validator("timestamp")
     @classmethod
